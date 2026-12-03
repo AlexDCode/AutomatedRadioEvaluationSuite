@@ -39,7 +39,11 @@ AntennaPositioner Wrapper for the ETS-Lindgren EMCenter dual-axis antenna positi
 **Notes**
 
 - waitUntilStill accepts a CancelFcn so an operator can stop a sweep from the progress dialog. The wait loop polls that function and stops both axes if it returns true.
-- The underlying EMCenter object must expose scpi(), meaning it is a SCPIInstrument or a subclass. Because SCPIInstrument is transport-backed, this positioner is simulatable without changes.
+- waitUntilStill does not trust *OPC? alone. An axis counts as done only when *OPC? = 1, DIR? says it is not moving, and CP? is within PositionToleranceDeg of the commanded angle, on two polls in a row. (Chamber data showed measurements taken while the tower was still turning when only *OPC? was checked.)
+- The EMCenter answers EVERY command with one line: a query with its value, an action command (SK, SPEED, ST) with "OK", or "ERROR n" if it refused. This class therefore talks to it strictly one command at a time: write a command, read its one reply, then send the next. Measured on the chamber's EMCenter (firmware 3.3.16, 2026-11-13): * Each exchange takes 10 to 110 ms and is always answered. * A reply left unread goes wrong in two ways. If the next command follows within a few ms the old reply is read in its place (*OPC? is handed the "OK" from a seek, and so on), which is what froze the 2026-11 run. If it follows later, the old reply is thrown away. * Sending the mainframe's *IDN? while a card reply is unread loses one of the two. Never mix them without reading between. * Replies are shared between programs: a second connection can be handed this one's replies. Only one program should talk to the EMCenter at a time. A refused command is reported, and a reply that cannot belong to its query is dealt with by reading the link empty and asking again.
+- A move the operator starts by hand (the app's Move to Angle buttons) uses waitForAxis instead: one axis, no re-send, and stopping short is not an error, so the Stop button (stopTable / stopTower) ends the wait instead of fighting it.
+- AntennaPositioner.trace(true) prints every command and reply, to check the conversation with the controller in the chamber.
+- The underlying EMCenter object must expose write() and read(), meaning it is a SCPIInstrument or a subclass. Because SCPIInstrument is transport-backed, this positioner is simulatable without changes.
 
 ---
 
@@ -215,6 +219,32 @@ psu.disconnect();
 
 ---
 
+## PortMap.m
+`Path: src\support\InstrumentControl\PortMap.m`
+
+**Description:**
+
+PortMap Describes how VNA ports are used in an antenna measurement so the measurement code can derive which S-parameters to read and how to interpret them. Each used port has TWO independent attributes: Direction : Transmitter | Receiver | Either -- who drives, who measures. Determines which transmissions are captured: for a transmitter t and receiver r the path is S(r,t). An Either port takes whatever direction its partner needs (it receives from a Transmitter and drives a Receiver); between two Either ports the AUT drives. See links_(). Role      : AUT | Reference          -- the antenna's job in the test. A Reference has a known gain (a gain file + column); the AUT is the antenna being characterized. A port that is neither (Direction "Unused") is not in the measurement. WHY BOTH: Direction is what makes the map useful for general transmission testing (measure any Tx->Rx you like). Role is what turns a path into an absolute gain: a Tx->Rx path that crosses the AUT<->Reference boundary is a gain measurement (the AUT's gain via the reference); other paths are just transmissions (insertion loss).
+
+**Derived quantities**
+
+- paths()          - every Transmitter -> Receiver path, flagged with whether it is a gain path and which end is which.
+- reciprocityPairs() - S(r,t) vs S(t,r) per Tx/Rx pair (non-reciprocity).
+- sparamsNeeded()  - self terms + both directions of every Tx<->Rx pair.
+
+**Usage**
+
+leaky-wave AUT on ports 1-2, reference horn on port 3:
+
+```matlab
+pm = PortMap(4);
+pm.setPort(1, "Transmitter", "AUT");
+pm.setPort(2, "Receiver",    "AUT");
+pm.setPort(3, "Receiver",    "Reference", "horn_cal.csv", "Gain (dBi)");
+```
+
+---
+
 ## SCPIInstrument.m
 `Path: src\support\InstrumentControl\SCPIInstrument.m`
 
@@ -295,7 +325,7 @@ sg.disconnect();
 
 **Description:**
 
-SimTransport ITransport implementation with no hardware behind it, used to test and debug measurement code without a bench. Responses are behavioral rather than fixed, so real ARES code paths run to completion headless: 1. Every command written is appended to CommandLog. A measurement can be run against SimTransport and the generated SCPI sequence diffed against a known-good log captured from real hardware. 2. Responses are resolved in priority order: a. ResponseMap  - exact-match table you preload for the device (e.g. "AXIS1:LL?" -> "0", "AXIS1:UL?" -> "200") b. ResponseFcn  - your function handle f(cmd) -> string, for dynamic behavior (moving positions, sweeps) c. Built-in heuristics - *IDN? -> IdnString, *OPC? -> "1", SYST:ERR? -> '+0,"No error"', any other query -> "0" The defaults are chosen so wait loops terminate and parsers get parseable numbers, letting measurement code run to completion. 3. Binary-block queries (VNA/analyzer traces) are served by BinaryFcn if set, otherwise by zeros(1, DefaultTraceLength).
+SimTransport ITransport implementation with no hardware behind it, used to test and debug measurement code without a bench. Responses are behavioral rather than fixed, so real ARES code paths run to completion headless: 1. Every command written is appended to CommandLog. A measurement can be run against SimTransport and the generated SCPI sequence diffed against a known-good log captured from real hardware. 2. Responses are resolved in priority order: a. ResponseMap  - exact-match table you preload for the device (e.g. "AXIS1:LL?" -> "0", "AXIS1:UL?" -> "200") b. ResponseFcn  - your function handle f(cmd) -> string, for dynamic behavior (moving positions, sweeps) c. Built-in heuristics - *IDN? -> IdnString, *OPC? -> "1", SYST:ERR? -> '+0,"No error"', any other query -> "0" The defaults are chosen so wait loops terminate and parsers get parseable numbers, letting measurement code run to completion. 3. Binary-block queries (VNA/analyzer traces) are served by BinaryFcn if set, otherwise by zeros(1, DefaultTraceLength). 4. By default a read answers the last command written, so replies can never get out of step. Set QueueReplies = true to queue replies as a real link does (oldest unread reply first). Use it for devices that answer commands the code may forget to read, such as the EMCenter's "OK" after every move.
 
 **Usage**
 
@@ -450,4 +480,136 @@ In the app's loadInstrumentAddressestoApp:
 ```matlab
 app.VNADropDown.Items = instrumentDropdownItems(dataTable, "VNA");
 ```
+
+---
+
+## probe_M9411A.m
+`Path: src\support\InstrumentControl\tests\hw\probe_M9411A.m`
+
+**Description:**
+
+probe_M9411A  —  read-only bring-up probe for the Keysight M9411A VXT Answers the questions the M9411A dialect was written against but that could only be settled on the actual instrument: 1. Which X-Apps Mode is the box sitting in, and is SA mode licensed? ARES's PA analyzer path sends :INIT:SAN / :INIT:ACP / :INIT:OBW and reads :SWE:POIN?, none of which exist in BASIC (IQ Analyzer) mode. *RST will not rescue this — it is a Mode Preset, not a Mode change. 2. Does the VXT's parser tolerate the ":SOURce1" / ":OUTPut1" numeric suffix the SMW200A dialect uses? Keysight documents the VXT source as :SOURce / :OUTPut with no suffix, but some parsers accept 1 as equivalent. This decides how severe the pre-migration bug was. 3. What does :SOUR:RAD:ARB:CAT? actually return? The waveform pre-validation planned for configureDigitalModulation has to parse it, and guessing the format is how you ship a broken parser. 4. What sample rate did the loaded waveform's header apply? SAFETY: queries only, with ONE exception — it writes ":OUTPut1:STATe 0", i.e. RF OFF. That is the exact command ARES's safety path used to send, and 0 is the safe direction, so probing it cannot enable RF. Nothing here turns anything on.
+
+**Usage**
+
+```matlab
+results = probe_M9411A()                       % address from the ARES DB
+results = probe_M9411A("TCPIP0::localhost::hislip5::INSTR")
+```
+
+```{admonition} Output Parameters
+:class: tip
+- results - table of Check / Command / Response / Error / Verdict
+```
+
+---
+
+## test_M9411A.m
+`Path: src\support\InstrumentControl\tests\sim\test_M9411A.m`
+
+**Description:**
+
+test_M9411A  —  headless checks for the Keysight M9411A VXT dialect The M9411A VXT PXIe Vector Transceiver is one box holding two ARES instruments: an RF source (Generator) and an X-Series analyzer (Analyzer). Both are driven through CommandSets/M9411A.json. The source half is where the dialect actually differs from the ARES defaults: the VXT uses the X-Series internal-source subsystem (:SOURce:..., no "1" suffix) and plays ARB waveform FILES — it has no :SOURce1:RADio:DMODulation:ARB subsystem at all. Sending the SMW200A / E4433B defaults to a VXT produces -113 "Undefined header" and leaves the RF output in whatever state it was already in, so these checks assert the exact bytes the drivers put on the wire. NO hardware. Run with:  test_M9411A Prints PASS lines; throws on the first failed assertion. SCPI verified against: Keysight "X-Series Signal Analyzers Spectrum Analyzer Mode User's & Programmer's Reference" (9018-04666) and "IQ Analyzer Mode User's & Programmer's Reference" (9018-04709), both of which cover M9410A/M9411A/M9415A/M9416A alongside the N9000B.
+
+---
+
+## test_N5247B.m
+`Path: src\support\InstrumentControl\tests\sim\test_N5247B.m`
+
+**Description:**
+
+test_N5247B  —  checks for the Keysight PNA-X N5247B dialect The N5247B is a PNA-X (N524xB). Keysight's N52xxB programming help covers N522xB (PNA), N523xB (PNA-L) and N524xB (PNA-X) as ONE command set, so the N5247B speaks the same SCPI as the N5232B PNA-L that ARES already drives. Verified against the help's "Applicable Models" lists for CALCulate:DATA and the CALCulate:PARameter family. That makes CommandSets/N5247B.json a deliberate no-op: it equals both N5232B.json and VNAInstCtrl's built-in defaults. It exists so the model is documented and so any future PNA-X-only divergence has an obvious home. This test pins that equality — if someone edits one PNA dialect and not the other, or changes the class defaults, it fails here rather than on the bench. NO hardware. Run with:  test_N5247B
+
+---
+
+## test_PA_analyzer_dialect.m
+`Path: src\support\InstrumentControl\tests\sim\test_PA_analyzer_dialect.m`
+
+**Description:**
+
+test_PA_analyzer_dialect  —  PA analyzer migration equivalence checks Companion to test_PA_generator_dialect.m, for the ~104 raw analyzer writeline/writeread/readbinblock calls that measureCW.m, measureModulated.m and runPAMeasurement.m used to make directly. Every legacy format string is reproduced verbatim below and sprintf'd exactly as the deleted code did, so this compares the driver against the real thing rather than a hand-copied guess. NO hardware. Run with:  test_PA_analyzer_dialect
+
+---
+
+## test_PA_generator_dialect.m
+`Path: src\support\InstrumentControl\tests\sim\test_PA_generator_dialect.m`
+
+**Description:**
+
+test_PA_generator_dialect  —  PA generator migration equivalence checks The PA sweep used to drive app.SignalGenerator with 15 hardcoded writeline() calls in Rohde & Schwarz SMW200A dialect. Those are now driver method calls, so CommandSets/<Model>.json governs the wire format and a non-SMW generator (e.g. the Keysight M9411A VXT) works at all. This test is the safety net for that migration. It asserts: 1. For the SMW200A the driver emits BYTE-IDENTICAL SCPI to the strings the measurement code used to build inline. The legacy format strings are reproduced verbatim below and sprintf'd the same way the old code did, so this compares against the real thing rather than against a hand-copied guess. 2. The two intentional deltas are exactly the two documented ones and nothing else has crept in. 3. The same driver calls produce valid VXT SCPI for the M9411A. NO hardware. Run with:  test_PA_generator_dialect Prints PASS lines; throws on the first failed assertion.
+
+---
+
+## test_PSU_slider_dialect.m
+`Path: src\support\InstrumentControl\tests\sim\test_PSU_slider_dialect.m`
+
+**Description:**
+
+test_PSU_slider_dialect  —  PSU and slider migration equivalence checks Covers the last two subsystems that drove hardware with raw SCPI: measureCW.m / measureModulated.m their own tcpclient and reimplemented EmCenterSlider's logic Legacy format strings are reproduced verbatim and sprintf'd as the deleted code did. NO hardware. Run with:  test_PSU_slider_dialect
+
+- PSU: setPSUChannels.m, enablePSUChannels.m, and the DC read loops in
+- Slider: setLinearSlider.m and homeLinearSlider.m, which each opened
+
+---
+
+## test_PortMap.m
+`Path: src\support\InstrumentControl\tests\sim\test_PortMap.m`
+
+**Description:**
+
+test_PortMap  —  headless checks for the n-port PortMap data model Phase 1 of n-port VNA support. Each used port has a Direction (Transmitter/Receiver) AND a Role (AUT/Reference); a Reference carries a gain file+column. Validates the derived S-parameter structure, validation, serialization, and config integration. NO hardware. Run with:  test_PortMap Prints PASS lines; throws on the first failed assertion.
+
+---
+
+## test_error_reporting.m
+`Path: src\support\InstrumentControl\tests\sim\test_error_reporting.m`
+
+**Description:**
+
+test_error_reporting  —  checks for SCPIInstrument error-queue reporting SCPI instruments do not object out loud: a command they cannot parse is dropped and a note is filed in a queue nobody reads. ARES had a checkError() method that was never called from anywhere, so every measurement could complete with settings that were silently never applied — the failure mode that hurts most when someone adds a new instrument with an imperfect dialect. The two properties that matter, and that this test pins: 1. SILENT ON A HEALTHY INSTRUMENT. If this ever warns on a working SMW200A / N9000B / E36233A it will be turned off, and then it protects nobody. Checks 1-3. 2. LOUD, SPECIFIC AND NON-FATAL ON A REJECTION. Names the instrument, lists every queued entry, and does NOT throw — an instrument with a stale queue entry must not start failing runs that work today. Checks 4-7. NO hardware. Run with:  test_error_reporting
+
+---
+
+## test_header_and_settings.m
+`Path: src\support\InstrumentControl\tests\sim\test_header_and_settings.m`
+
+**Description:**
+
+test_header_and_settings  —  file header, sweep rules, turntable range Checks the results-file metadata header (buildMeasurementHeader -> measurementFileCell -> readMeasurementHeader / readMeasurementTable / nportReadWide), the shared sweep/smoothing rules (start = end and 1-point sweeps), and the turntable ThetaRange conversion. NO hardware. Run with:  test_header_and_settings Prints PASS lines; throws on the first failed assertion.
+
+---
+
+## test_nport.m
+`Path: src\support\InstrumentControl\tests\sim\test_nport.m`
+
+**Description:**
+
+test_nport  —  headless checks for the n-port measurement pipeline Track A of n-port VNA support (Transmitter/Receiver model): the VNA complex-by-name read, the reference-gain reader, the gain/reciprocity/ efficiency computations, the long-format results table, and the save/load schema detection. NO hardware. Run with:  test_nport Prints PASS lines; throws on the first failed assertion.
+
+---
+
+## test_plot_series.m
+`Path: src\support\InstrumentControl\tests\sim\test_plot_series.m`
+
+**Description:**
+
+test_plot_series  —  which gain patterns the 2D/3D plots can show antennaPlotSeries turns loaded results into the patterns listed in the Plot tab's Gain dropdown: each gain column of a 2-port file, each AUT <-> reference path of an n-port file, or the insertion loss as a relative pattern when there is no gain data. NO hardware. Run with: test_plot_series Prints PASS lines; throws on the first failed assertion.
+
+---
+
+## test_portmap_combinations.m
+`Path: src\support\InstrumentControl\tests\sim\test_portmap_combinations.m`
+
+**Description:**
+
+test_portmap_combinations  —  every port assignment on a 4-port VNA Tries all 7^4 = 2401 maps (each port Unused, or Transmitter / Receiver / Either, as AUT or Reference). Every map either fails PortMap.check() with a clear reason, or runs the full per-position pipeline (computeNPortQuantities -> appendNPortRows) without error, reading ONLY the S-parameters sparamsNeeded() asked for. Counts of each derived quantity are checked against the map. NO hardware. Run with: test_portmap_combinations Prints PASS lines; throws on the first failed assertion.
+
+---
+
+## test_positioner_wait.m
+`Path: src\support\InstrumentControl\tests\sim\test_positioner_wait.m`
+
+**Description:**
+
+test_positioner_wait  —  the positioner waits for real arrival Chamber data (test2.csv, 2026-11) showed readings taken while the tower was still turning: waitUntilStill trusted *OPC? alone. These checks run AntennaPositioner against a simulated EMCenter whose *OPC? answers 1 immediately, and confirm the wait still holds until DIR?/CP? agree, that a stalled axis is re-sent once and then reported, and that scans are ordered one phi cut at a time. Checks 6-13 run against a simulated EMCenter that queues its replies and answers every move with "OK", as the real one does (the 2026-11-11 chamber run froze because those answers were never read). NO hardware. Run with: test_positioner_wait Prints PASS lines; throws on the first failed assertion.
 

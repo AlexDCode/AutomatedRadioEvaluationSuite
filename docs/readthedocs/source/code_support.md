@@ -103,6 +103,99 @@ This function adds a right-click (context) menu to one or more line objects in a
 
 ---
 
+## antennaPlotData.m
+`Path: src\support\SupportFunctions\antennaPlotData.m`
+
+**Description:**
+
+Returns antenna measurement data in the legacy WIDE shape used by the 2D/3D radiation-pattern plots. If app.Antenna_Data is the n-port long/tidy format, it is pivoted (nportToWideAntenna) for the selected gain-path S-parameter; legacy wide data is returned unchanged. This lets the existing radiation plots work for both data formats. The gain path is taken from app.NPortSParameterDropDown if that component exists; otherwise the first gain path in the data is used.
+
+```{admonition} Input Parameters
+:class: tip
+- app - ARES application object.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- d - a wide-format antenna table.
+```
+
+---
+
+## antennaPlotSeries.m
+`Path: src\support\SupportFunctions\antennaPlotSeries.m`
+
+**Description:**
+
+Lists every gain pattern in loaded antenna results that the 2D/3D radiation plots can show, so the user picks one (or overlays them) from the Plot tab's Gain dropdown: "Absolute Gain (dBi)". "S32 Gain (dBi)" when two reference horns were used. With no gain data at all (no reference gain file), the insertion loss is offered instead as a RELATIVE pattern (its label says so), since its shape is still the antenna's pattern.
+
+- Legacy 2port (wide) files: each column with "gain" in its name that holds data, e.g. "Gain (dBi)" and
+- nport (long) files: the gain of each AUT <> reference path, e.g. "S31 Gain (dBi)" and
+
+```{admonition} Input Parameters
+:class: tip
+- data   - app.Antenna_Data (legacy wide table or n-port long table).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- series - struct array, one per pattern, with fields:
+- Label    - dropdown / legend text
+- YLabel   - axis label (unit included)
+- Relative - true when it is insertion loss rather than gain
+- Data     - table with Thetadeg, Phideg, FrequencyMHz, Value, ReturnLossdB
+```
+
+---
+
+## buildMeasurementHeader.m
+`Path: src\support\SupportFunctions\buildMeasurementHeader.m`
+
+**Description:**
+
+Builds the metadata block written at the top of an antenna results file (see saveData). It records the setup the data was measured with, so a file explains itself: ARES Measurement File Measurement,Antenna Saved,2026-11-02 14:05:33 Antenna Spacing (m),1.231 Antenna Offset (m),0.8062 ... PORT MAP Port,Direction,Role,Gain File,Gain Column 1,Transmitter,AUT,, 2,Receiver,Reference,C:\cal\horn.csv,Gain (dBi) saveData then writes a line "DATA" and the measurement table. readMeasurementHeader reads it back. Any setting the app does not have is left blank, so this never stops a save.
+
+```{admonition} Input Parameters
+:class: tip
+- app     - ARES application object.
+- portMap - PortMap used for the measurement (PortMap.legacyTwoPort() for the legacy 2-port run).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- header  - cell array, one row per line (rows may have different widths).
+```
+
+---
+
+## captureAppScreenshots.m
+`Path: src\support\SupportFunctions\captureAppScreenshots.m`
+
+**Description:**
+
+Opens the ARES app, walks every UI tab in turn, and writes a PNG of each one so the interface images in the documentation can be refreshed without taking screenshots by hand. Intended to support the ReadTheDocs workflow alongside extractDocs. Example usage: Each capture is the whole app window, because exportapp works on figures and not on individual panels. Tabs that live inside the PA or Antenna pages therefore appear alongside whatever panel is next to them.
+
+- captureAppScreenshots()
+- captureAppScreenshots('./docs/readthedocs/source/assets/auto', 'Size', [1600 1000])
+
+**Requirements**
+
+- Needs an interactive desktop session. exportapp captures a rendered on-screen window, so this will not work under a headless session and is deliberately kept out of the default build tasks. Needs R2020b or newer. Tabs that are missing from the running app are skipped with a warning rather than failing the whole run, so this keeps working when the UI gains or loses a tab.
+
+```{admonition} Input Parameters
+:class: tip
+- outDir    - (Optional) Folder to write the PNGs into. Defaults to a staging folder under the docs assets so that curated screenshots are never overwritten without review.
+- Size      - (Optional) [width height] in pixels for the app window, pinned before capture so images stay consistent between runs. Defaults to [1280 800].
+- SettleSec - (Optional) Seconds to wait after selecting a tab before capturing. Defaults to 0.75.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- None   (PNG files are written to outDir).
+```
+
+---
+
 ## dB2A.m
 `Path: src\support\SupportFunctions\dB2A.m`
 
@@ -267,6 +360,26 @@ Extracts TODO comments from .m files within a given folder and writes it to a Ma
 
 ---
 
+## getSParam.m
+`Path: src\support\SupportFunctions\getSParam.m`
+
+**Description:**
+
+Look up one complex S-parameter vector in a name->complex map, with a clear error if it is missing. Used by the n-port antenna computations (gain, reciprocity, efficiency) which index S-parameters by "Sij" label.
+
+```{admonition} Input Parameters
+:class: tip
+- S    - containers.Map from "Sij" (char) to a complex vector, as returned by VNAInstCtrl.measureComplexByName.
+- name - the S-parameter label to fetch, e.g. "S31" (case-insensitive).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- c    - the complex column vector for that S-parameter.
+```
+
+---
+
 ## improveAxesAppearance.m
 `Path: src\support\SupportFunctions\improveAxesAppearance.m`
 
@@ -287,6 +400,25 @@ This function improves the appearance of UIAxes in MATLAB App Designer. It suppo
 
 ---
 
+## isNPortWideFile.m
+`Path: src\support\SupportFunctions\isNPortWideFile.m`
+
+**Description:**
+
+Detects the compact two-header-row n-port results format so loadData can route it through nportReadWide instead of readtable. Signature: the SECOND line carries the key names (Theta.../Frequency...) while the FIRST line (the S-parameter name row) does not. Legacy wide and the older long single-header format both carry the keys on the FIRST line, so they read false. A metadata block ending in a DATA line (readMeasurementHeader) is skipped first, so the two header rows are the ones after DATA.
+
+```{admonition} Input Parameters
+:class: tip
+- filename - path to a candidate results file.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- tf - true if the file is the two-header-row n-port format.
+```
+
+---
+
 ## loadData.m
 `Path: src\support\SupportFunctions\loadData.m`
 
@@ -303,6 +435,104 @@ This function loads data from a CSV or Excel file containing a single or sweep P
 ```{admonition} Output Parameters
 :class: tip
 - combinedData - A struct containing all the data from each column of the loaded file.
+```
+
+---
+
+## measurementFileCell.m
+`Path: src\support\SupportFunctions\measurementFileCell.m`
+
+**Description:**
+
+Builds what saveData writes with writecell: the optional metadata block, a line "DATA", then the table. n-port long/tidy results (Quantity/Value columns) become the compact two-header-row wide layout (nportLongToWide). A plain table with no header keeps saveData's writetable path (writeAsCell = false, C empty), so files without a header are written exactly as before.
+
+```{admonition} Input Parameters
+:class: tip
+- dataTable - results table.
+- header    - (Optional) metadata rows from buildMeasurementHeader ({} for none).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- C           - rectangular cell array to pass to writecell ({} when writeAsCell is false).
+- writeAsCell - true when the file must be written with writecell.
+```
+
+---
+
+## nportLongToWide.m
+`Path: src\support\SupportFunctions\nportLongToWide.m`
+
+**Description:**
+
+Pivots the n-port long/tidy results table into a compact WIDE layout with TWO header rows, returned as a cell array ready for writecell: row 1 (name):     (blank x3)       S12         S12                  S11 row 2 (quantity): Theta (deg) ...  Gain (dBi)  Insertion Loss (dB)  Return Loss (dB) row 3+ (data):    -177 0 500       ...         ...                  ... One row per (Theta, Phi, Frequency) point (instead of one row per quantity), with each (S-parameter, quantity) as its own column. Row 1 names the S-parameter, row 2 the quantity + units. Radiation Efficiency (which has no S-parameter) is named "Port<TxPort>".
+
+```{admonition} Input Parameters
+:class: tip
+- T - long results table (createNPortResultsTable schema; readable or compact column names accepted).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- C - cell array {2 header rows + N data rows} x M columns.
+```
+
+---
+
+## nportReadWide.m
+`Path: src\support\SupportFunctions\nportReadWide.m`
+
+**Description:**
+
+Reads the compact two-header-row n-port results format (written by nportLongToWide / saveData) back into the LONG/tidy table the rest of ARES consumes, so loading is transparent to the plots and selectors. Any metadata block above a DATA line is skipped (readMeasurementHeader). Row 1 of the table names each column's S-parameter (blank for the Theta/Phi/Frequency keys, "Port<n>" for radiation efficiency); row 2 names the quantity. Each data column is expanded back into long rows, reconstructing Driven/Receive port and S-parameter from the column name.
+
+```{admonition} Input Parameters
+:class: tip
+- filename - path to a two-header-row n-port CSV/XLSX.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- T - long table: Thetadeg, Phideg, FrequencyMHz, DrivenPort, ReceivePort, SParameter, Quantity, Value.
+```
+
+---
+
+## nportToWideAntenna.m
+`Path: src\support\SupportFunctions\nportToWideAntenna.m`
+
+**Description:**
+
+Pivots an n-port long/tidy antenna results table (createNPortResultsTable) into the legacy WIDE shape the 2D/3D radiation-pattern plots expect, for ONE gain path (S-parameter). This lets the existing angle/frequency plots render n-port data without rewriting them. Produced columns (compact legacy names): Thetadeg, Phideg, FrequencyMHz, GaindBi (the pattern: Gain if a reference was present, else Insertion Loss as a relative pattern), AbsoluteGaindBi (= GaindBi), ReturnLossdB (the driven port's return loss for the chosen path). Input column names are matched against both the readable ("Frequency (MHz)") and post-load compact ("FrequencyMHz") forms.
+
+```{admonition} Input Parameters
+:class: tip
+- data   - the n-port long results table (or struct with those fields).
+- sparam - (optional) which gain-path S-parameter to pivot, e.g. "S31". Omitted / "" => the first S-parameter that has Gain rows.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- W - wide table (empty typed table if the quantity/path is absent).
+```
+
+---
+
+## portMapFromTable.m
+`Path: src\support\SupportFunctions\portMapFromTable.m`
+
+**Description:**
+
+Builds the PortMap the VNA-tab port table describes (inverse of setPortMapTable): Port / Direction / Role from the table's Data, and each reference port's full gain file path + column from its UserData. A table that still carries GainFile + GainColumn columns (the older layout) is read directly.
+
+```{admonition} Input Parameters
+:class: tip
+- app - ARES application object (needs PortMapTable).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- pm  - PortMap.
 ```
 
 ---
@@ -351,6 +581,70 @@ Processes Power Amplifier (PA) measurement data by storing it in the app, extrac
 
 ---
 
+## readMeasurementHeader.m
+`Path: src\support\SupportFunctions\readMeasurementHeader.m`
+
+**Description:**
+
+Reads the metadata block at the top of an ARES results file (written by saveData from buildMeasurementHeader). The block ends at a line whose first field is exactly "DATA"; the measurement table starts on the next line. Files without a DATA line (everything saved before the header existed) return nHeaderLines = 0 and load exactly as before.
+
+```{admonition} Input Parameters
+:class: tip
+- filename     - path to a .csv / .xls / .xlsx results file.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- meta         - struct of the header settings, keyed by a valid-name form of each label (e.g. meta.AntennaSpacingm), with numbers converted where possible. meta.PortMap is the PortMap rebuilt from the PORT MAP rows ([] if none). Empty struct if no header.
+- nHeaderLines - number of lines before the table, including the DATA line (0 = no header).
+- lines        - the first lines of the file as strings (CSV fields joined by commas for spreadsheets), so callers can read the table's own header rows without reopening.
+```
+
+---
+
+## readMeasurementTable.m
+`Path: src\support\SupportFunctions\readMeasurementTable.m`
+
+**Description:**
+
+Reads a single-header-row ARES results table (legacy 2-port antenna data, reference gain files), skipping the metadata block and its DATA line if the file has one (see readMeasurementHeader). Files without a header are read exactly as before: readtable(filename, 'Delimiter', ',').
+
+```{admonition} Input Parameters
+:class: tip
+- filename - path to the results file.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- T        - the measurement table (readtable's default variable naming).
+- meta     - header settings from readMeasurementHeader (empty struct if none).
+```
+
+---
+
+## readReferenceGainFile.m
+`Path: src\support\SupportFunctions\readReferenceGainFile.m`
+
+**Description:**
+
+Reads a reference-antenna gain curve from an ARES measurement CSV (the same format ARES writes when measuring). Because one file may hold several gain columns (e.g. Gain (dBi) and Absolute Gain (dBi), or several antennas), the caller selects WHICH column is the reference gain. The gain is taken at boresight (Theta = 0, Phi = 0) when angle columns are present, and returned as a function of frequency.
+
+```{admonition} Input Parameters
+:class: tip
+- fileName   - path to the ARES CSV.
+- columnName - (optional) which gain column to use, e.g. "Gain (dBi)". Matched case-insensitively and ignoring spaces/parentheses (so "Gain (dBi)" and "GaindBi" are equivalent). If omitted, gaindBi is returned empty and `columns` lists the choices so a UI can offer them.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- freqHz  - reference frequencies (Hz), column vector.
+- gaindBi - selected reference gain (dBi), column vector ([] if no column was requested).
+- columns - string array of the selectable gain-column names in the file.
+- returnLossdB - boresight "Return Loss (dB)" at the same frequencies (NaN if the file has no such column); used for plotting.
+```
+
+---
+
 ## saveData.m
 `Path: src\support\SupportFunctions\saveData.m`
 
@@ -362,11 +656,53 @@ This function saves test data to either a CSV or Excel (.xlsx) file, depending o
 :class: tip
 - combinedData  - Either a table or a cell array of measurement vectors (e.g., {frequency, gain, ...}).
 - combinedNames - Cell array of variable names corresponding to the data (e.g., {'Frequency (Hz)', 'Gain (dB)', ...}).
+- header        - (Optional) metadata rows (cell array, from buildMeasurementHeader). When given, they are written first, then a line "DATA", then the table, so readMeasurementHeader can find where the data starts.
 ```
 
 ```{admonition} Output Parameters
 :class: tip
 - fullFilename  - Full path to the saved file, or an empty string if the user cancels the save dialog.
+```
+
+---
+
+## selectNPortSeries.m
+`Path: src\support\SupportFunctions\selectNPortSeries.m`
+
+**Description:**
+
+Selects plottable series from an n-port long/tidy results table (createNPortResultsTable). Filters by quantity, optionally restricts to boresight (Theta=0, Phi=0), and splits the result into one series per (Driven Port, Receive Port) so each can be drawn as its own line of Value vs Frequency, labelled by its S-parameter. Column names are matched against BOTH the readable form ("Frequency (MHz)") and the compact post-load form ("FrequencyMHz"), so it works whether the table came straight from the measurement or was reloaded from a saved CSV.
+
+```{admonition} Input Parameters
+:class: tip
+- data        - the long results table (or struct with those fields).
+- quantity    - quantity to plot, e.g. "Gain (dBi)".
+- atBoresight - (optional, default true) restrict to Theta=0 & Phi=0.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- series - struct array, one per line, with fields: Label (legend text), FreqMHz (vector), Value (vector), DrivenPort, ReceivePort.
+```
+
+---
+
+## setPortMapTable.m
+`Path: src\support\SupportFunctions\setPortMapTable.m`
+
+**Description:**
+
+Shows a PortMap in the VNA-tab port table. The table is narrow, so it shows Port | Direction | Role | Gain File with only the gain file's NAME; the full path and the chosen gain column for each reference port are kept in PortMapTable.UserData (struct array Port/File/Column). portMapFromTable reads both back.
+
+```{admonition} Input Parameters
+:class: tip
+- app - ARES application object (needs PortMapTable).
+- pm  - PortMap to show.
+```
+
+```{admonition} Output Parameters
+:class: tip
+- None (updates app.PortMapTable and the gain summary under it).
 ```
 
 ---
@@ -493,6 +829,25 @@ This function updates the colormaps of UIAxes in MATLAB App Designer. Colormaps 
 ```{admonition} Output Parameters
 :class: tip
 - None
+```
+
+---
+
+## updatePortMapGainSummary.m
+`Path: src\support\SupportFunctions\updatePortMapGainSummary.m`
+
+**Description:**
+
+Keeps the port table's gain files in step with its Role column and refreshes the summary under the table. A gain file only belongs to a Reference port, so files on rows that are no longer Reference are dropped. The summary lists every reference port's full gain source, since the table only has room for the file name.
+
+```{admonition} Input Parameters
+:class: tip
+- app - ARES application object (PortMapTable, and PortMapGainLabel if the app has it).
+```
+
+```{admonition} Output Parameters
+:class: tip
+- None.
 ```
 
 ---

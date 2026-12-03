@@ -30,6 +30,13 @@
 
 ---
 
+## captureAppScreenshots.m
+`Path: src\support\SupportFunctions\captureAppScreenshots.m`
+
+- TODO: The MOD, 3D radiation pattern and multi-port tabs still show empty plots: data/ has no modulated PA file, no antenna file with more than one phi cut, and no n-port antenna file. Add one of each to data/ and load it in loadExamples_ below.
+
+---
+
 ## extractDocs.m
 `Path: src\support\SupportFunctions\extractDocs.m`
 
