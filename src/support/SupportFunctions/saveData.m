@@ -1,4 +1,4 @@
-function fullFilename = saveData(combinedData, combinedNames, header)
+function fullFilename = saveData(combinedData, combinedNames, header, fileName)
     %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
     % DESCRIPTION:
     % This function saves test data to either a CSV or Excel (.xlsx) file, depending on size and user selection. If
@@ -10,6 +10,7 @@ function fullFilename = saveData(combinedData, combinedNames, header)
     %   header        - (Optional) metadata rows (cell array, from buildMeasurementHeader). When given, they are
     %                   written first, then a line "DATA", then the table, so readMeasurementHeader can find
     %                   where the data starts.
+    %   fileName      - (Optional) full path to save to. When given, no save dialog opens (used by the tests).
     %
     % OUTPUT:
     %   fullFilename  - Full path to the saved file, or an empty string if the user cancels the save dialog.
@@ -25,6 +26,9 @@ function fullFilename = saveData(combinedData, combinedNames, header)
     end
     if nargin < 3
         header = {};
+    end
+    if nargin < 4
+        fileName = '';
     end
     
     % Convert input to table if needed.
@@ -51,9 +55,12 @@ function fullFilename = saveData(combinedData, combinedNames, header)
     % Check if data exceeds Excel limits.
     passedExcelLimit = nRows >= EXCEL_MAX_ROWS || nCols > EXCEL_MAX_COLUMNS;
 
-    % Prompt user for save location.
+    % Prompt user for save location, unless the caller gave one.
     try
-        if passedExcelLimit
+        if ~isempty(fileName)
+            [path, name, ext] = fileparts(char(fileName));
+            filename = [name ext];
+        elseif passedExcelLimit
             % Prompt the user to save the data into a CSV file
             [filename, path] = uiputfile({'*.csv', 'CSV Files (*.csv)';}, 'Save Data As');
         else

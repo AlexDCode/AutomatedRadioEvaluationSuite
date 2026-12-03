@@ -36,14 +36,22 @@ function series = selectNPortSeries(data, quantity, atBoresight)
     thetaCol    = col("Theta (deg)", "Thetadeg", "Theta_deg_");
     phiCol      = col("Phi (deg)", "Phideg", "Phi_deg_");
 
+    series = struct('Label', {}, 'FreqMHz', {}, 'Value', {}, ...
+                    'DrivenPort', {}, 'ReceivePort', {});
+
+    % A 2-port (legacy) results file has no Quantity/Value columns, so it has
+    % no n-port series. Return none instead of failing, so loading a 2-port
+    % file still goes on to draw the 2D and 3D pattern plots.
+    if isempty(quantityCol) || isempty(valueCol) || isempty(drvCol) || isempty(rcvCol)
+        return;
+    end
+
     mask = string(T.(quantityCol)) == string(quantity);
     if atBoresight && ~isempty(thetaCol) && ~isempty(phiCol)
         mask = mask & T.(thetaCol) == 0 & T.(phiCol) == 0;
     end
 
     T = T(mask, :);
-    series = struct('Label', {}, 'FreqMHz', {}, 'Value', {}, ...
-                    'DrivenPort', {}, 'ReceivePort', {});
     if isempty(T), return; end
 
     drv = T.(drvCol);

@@ -1,0 +1,37 @@
+{
+  "StartFrequency": 1000,
+  "EndFrequency": 4000,
+  "SweepPoints": 201,
+  "SmoothingPoints": 1,
+  "AntennaSize": 10,
+  "TableStartAngle": -180,
+  "TableStepAngle": 1,
+  "TableEndAngle": 180,
+  "TableSpeed": 50,
+  "ThetaMode": "Sweep",
+  "ThetaRange": "-180to180",
+  "TowerStartAngle": 0,
+  "TowerStepAngle": null,
+  "TowerEndAngle": null,
+  "TowerSpeed": 50,
+  "PhiMode": "Single",
+  "PortMap": {
+    "NumPorts": 2,
+    "Ports": [
+      {
+        "Port": 1,
+        "Direction": "Transmitter",
+        "Role": "AUT",
+        "GainFile": "",
+        "GainColumn": ""
+      },
+      {
+        "Port": 2,
+        "Direction": "Receiver",
+        "Role": "AUT",
+        "GainFile": "",
+        "GainColumn": ""
+      }
+    ]
+  }
+}

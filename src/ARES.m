@@ -372,6 +372,182 @@ classdef ARES < matlab.apps.App
             offset_m = app.offsetSpacing;
         end
 
+        % ----------------------------------------------------------------
+        % File load/save entry points. The buttons call these after their
+        % file dialog; tests and captureAppScreenshots call them directly
+        % with a file name so no dialog opens. With no file name the PA,
+        % antenna and reference loaders open the usual file dialog.
+        % ----------------------------------------------------------------
+        function loadPADataFile(app, fileName)
+            % Load a PA measurement file and plot it.
+            try
+                if nargin < 2
+                    loadData(app, 'PA');
+                else
+                    loadData(app, 'PA', char(fileName));
+                end
+            catch ME
+                app.displayError(ME);
+            end
+        end
+
+        function loadAntennaDataFile(app, fileName)
+            % Load an antenna measurement file, fill the angle and
+            % frequency dropdowns, and plot it. The angle dropdowns start
+            % on the measured position closest to theta = 0 and phi = 0.
+            try
+                if nargin < 2
+                    loadData(app, 'Antenna');
+                else
+                    loadData(app, 'Antenna', char(fileName));
+                end
+
+                % Empty when the file was empty or the dialog was canceled.
+                if isempty(app.Antenna_Data)
+                    return;
+                end
+
+                % Fill the angle/frequency dropdowns (angles start nearest
+                % theta = 0, phi = 0) and the gain-type dropdown.
+                app.updateAntennaPlotDropdowns();
+
+                % n-port files also feed the Multi-port Measurements tab.
+                updateNPortPlotDropdowns(app);
+                plotNPortAntenna(app);
+
+                % Replot automatically.
+                plotAntenna2DRadiationPattern(app);
+                % Check if the Antenna Toolbox is installed
+                if ~license('test', 'Antenna_Toolbox')
+                    uialert(app.UIFigure, 'Antenna Toolbox is not installed.', 'Missing Toolbox', 'Icon', 'warning');
+                else
+                    plotAntenna3DRadiationPattern(app);
+                end
+            catch ME
+                app.displayError(ME);
+            end
+        end
+
+        function loadReferenceGainDataFile(app, fileName)
+            % Load a reference antenna gain file, show its name and plot it.
+            try
+                if nargin < 2
+                    loadData(app, 'AntennaReference');
+                else
+                    loadData(app, 'AntennaReference', char(fileName));
+                end
+
+                % Empty when the file was empty or the dialog was canceled.
+                if isempty(app.ReferenceGainFile)
+                    return;
+                end
+
+                % If the file presents no errors, the file path is loaded
+                % into the file, and displayed to the user.
+                [~, filename, ext] = fileparts(app.ReferenceGainFilePath);
+                app.ReferenceGainFileField.Value = [filename, ext];
+                plotReferenceAntenna(app);
+
+                % Offer the spacing the reference was measured at, if its
+                % file header records one that differs from the current setup.
+                checkReferenceSpacing(app, app.ReferenceGainFilePath);
+            catch ME
+                app.displayError(ME);
+            end
+        end
+
+        function loadSmallSignalFile(app, side, filePath)
+            % Load the PA calibration S-parameter file for one side
+            % ('Input' or 'Output') and replot the calibration. Files that
+            % are not in linear magnitude are converted to a *_linear.s2p
+            % copy next to the original, which is then used.
+            try
+                filePath = char(filePath);
+                [folder, basename, ext] = fileparts(filePath);
+                file = [basename ext];
+
+                % The app expects the S2P file to be in linear magnitude
+                % format so we read the file and check the file header.
+                fid = fopen(filePath, 'r');
+                if fid == -1
+                    error('Could not open %s.', filePath);
+                end
+                isLinMagFormat = false;
+
+                for i = 1:20
+                    if ~feof(fid)
+                        line = fgetl(fid);
+                        cleanLine = regexprep(line, '\s+', '');
+
+                        if contains(upper(cleanLine), '#HZSMAR')
+                            isLinMagFormat = true;
+                            break;
+                        end
+                    else
+                        break
+                    end
+                end
+                fclose(fid);
+
+                % For verification purposes we call sparameters().
+                testFile = sparameters(filePath);
+
+                % If the file is in dB format, then we convert it.
+                if ~isLinMagFormat
+                    % Creates a new filename to let the user know this is
+                    % the linear magnitude version.
+                    linearFileName = fullfile(folder, [basename '_linear.s2p']);
+
+                    % With rfwrite we modify the format from 'DB' to 'MA'.
+                    rfwrite(testFile, linearFileName, 'FrequencyUnit', 'Hz', 'Format', 'MA');
+
+                    filePath = linearFileName;
+                    file = [basename '_linear.s2p'];
+                end
+
+                % Store the file path in the app and show the file name.
+                switch side
+                    case 'Input'
+                        app.InputSpFile = filePath;
+                        app.InputSmallSignalFilenameField.Value = file;
+                    case 'Output'
+                        app.OutputSpFile = filePath;
+                        app.OutputSmallSignalFilenameField.Value = file;
+                    otherwise
+                        error('Side must be ''Input'' or ''Output''.');
+                end
+
+                plotCalibration(app);
+            catch ME
+                app.displayError(ME)
+            end
+        end
+
+        function loadConfigFile(app, fileName)
+            % Load saved antenna measurement settings (JSON) into the UI.
+            try
+                cfg = AntennaMeasurementConfig.loadFromJSON(fileName);
+                cfg.applyToApp(app);                          % populate the UI fields
+                [~, name, ext] = fileparts(fileName);
+                app.ConfigLoadStatusLabel.Text = ['Last Loaded: ', name, ext];
+                cfg.validate(app.UIFigure);                   % alert if the file is invalid
+            catch ME
+                uialert(app.UIFigure, ME.message, 'Config Load Failed');
+            end
+        end
+
+        function saveConfigFile(app, fileName)
+            % Save the current antenna measurement settings to JSON.
+            try
+                cfg = AntennaMeasurementConfig.fromApp(app);  % snapshot current UI
+                cfg.saveToJSON(fileName);
+                [~, name, ext] = fileparts(fileName);
+                app.ConfigSaveStatusLabel.Text = ['Last Saved: ', name, ext];
+            catch ME
+                uialert(app.UIFigure, ME.message, 'Config Save Failed');
+            end
+        end
+
         function displayError(app, ME)
             % If this function is triggered, due to a mistake ocurring in the app's code it
             % will display a simple error message to the user.
@@ -613,28 +789,34 @@ classdef ARES < matlab.apps.App
         
         function updateAntennaPlotDropdowns(app)
             % This function updates the antenna plot dropdown menus in the GUI. It extracts the unique
-            % frequency, theta, and phi values from the antenna data table and uses them to populate the 
-            % corresponding dropdowns, setting the first item in each as the default selection.
+            % frequency, theta, and phi values from the antenna data table and uses them to populate the
+            % corresponding dropdowns. Frequency starts on the first value; theta and phi start on the
+            % measured angle closest to 0 deg (on the circle, so 359 counts as close to 0).
             try
                 if ~isempty(app.Antenna_Data)
-                    % Get unique values from the data to fill in the 
+                    % Get unique values from the data to fill in the
                     % dropdown menus.
                     uniqueFreqs = unique(app.Antenna_Data.FrequencyMHz);
                     uniqueTheta = unique(app.Antenna_Data.Thetadeg);
                     uniquePhi = unique(app.Antenna_Data.Phideg);
-                    
+
                     % Convert data parameters to string arrays.
                     freqStrings = string(uniqueFreqs);
                     thetaStrings = string(uniqueTheta);
                     phiStrings = string(uniquePhi);
-                    
+
+                    % Measured angles closest to theta = 0 and phi = 0.
+                    angleFromZero = @(a) abs(mod(a + 180, 360) - 180);
+                    [~, iTheta] = min(angleFromZero(uniqueTheta));
+                    [~, iPhi]   = min(angleFromZero(uniquePhi));
+
                     % Update the dropdown items and their values.
                     app.FrequencyMHzDropDown.Items = freqStrings;
                     app.FrequencyMHzDropDown.Value = freqStrings(1);
                     app.ThetaDropDown.Items = thetaStrings;
-                    app.ThetaDropDown.Value = thetaStrings(1);
+                    app.ThetaDropDown.Value = thetaStrings(iTheta);
                     app.PhiDropDown.Items = phiStrings;
-                    app.PhiDropDown.Value = phiStrings(1);
+                    app.PhiDropDown.Value = phiStrings(iPhi);
 
                     % Gain patterns present in the data (gain columns / paths).
                     updateGainTypeDropDown(app);
@@ -864,7 +1046,26 @@ classdef ARES < matlab.apps.App
                 end
             end
 
-            dataTable = readtable(filePath, Delimiter= ',');
+            % Read the local instrument database and make sure it is in the
+            % current format (Description, Address, Type, Class). Copies made
+            % by older versions of ARES use Manufacturer, Model, Address and
+            % cannot be read. In that case delete the local copy so the
+            % current default is copied in on the next start, then close.
+            requiredColumns = ["Description", "Address", "Type", "Class"];
+            try
+                dataTable = readtable(filePath, Delimiter= ',');
+                missingColumns = setdiff(requiredColumns, string(dataTable.Properties.VariableNames), 'stable');
+                readProblem = "";
+            catch ME
+                missingColumns = requiredColumns;
+                readProblem = string(ME.message);
+            end
+
+            if ~isempty(missingColumns)
+                app.resetOutdatedInstrumentDatabase(filePath, missingColumns, readProblem);
+                return;
+            end
+
             app.InstrumentTable = dataTable;
         
             % Set data into the InstrumentsTable for user visualization 
@@ -890,6 +1091,58 @@ classdef ARES < matlab.apps.App
                 currentDropdown.Value = 'NA: None';
             end
         end
+
+        function resetOutdatedInstrumentDatabase(app, filePath, missingColumns, readProblem)
+            % Rename a local instrument database that ARES cannot use to
+            % instrumentAddresses_old.csv (replacing any earlier _old copy),
+            % tell the user, and close the app. On the next start
+            % loadInstrumentAddressestoApp copies in the current default.
+
+            if strlength(readProblem) > 0
+                reason = "it could not be read (" + readProblem + ")";
+            else
+                reason = "it is in an older format (missing column(s): " + strjoin(missingColumns, ", ") + ")";
+            end
+
+            [folder, name, ext] = fileparts(filePath);
+            oldFilePath = fullfile(folder, [name '_old' ext]);
+
+            renameProblem = "";
+            try
+                [ok, msg] = movefile(filePath, oldFilePath, 'f');
+                if ~ok
+                    renameProblem = string(msg);
+                end
+            catch ME
+                renameProblem = string(ME.message);
+            end
+
+            if strlength(renameProblem) == 0 && ~isfile(filePath)
+                message = sprintf(['The local instrument list could not be used because %s.\n\n' ...
+                    'It was renamed to\n\n%s\n\nso you can copy any instruments you added ' ...
+                    'into the new list.\n\nARES will now close. Start it again to load the ' ...
+                    'current default instrument list.'], reason, oldFilePath);
+            else
+                renameDetail = "";
+                if strlength(renameProblem) > 0
+                    renameDetail = " (" + renameProblem + ")";
+                end
+                message = sprintf(['The local instrument list\n\n%s\n\ncannot be used because %s, ' ...
+                    'and ARES could not rename it%s.\n\nARES will now close. Rename or delete that ' ...
+                    'file yourself, then start ARES again.'], filePath, reason, renameDetail);
+            end
+
+            % uiconfirm blocks until the user responds, so the message is
+            % seen before the window closes.
+            try
+                uiconfirm(app.UIFigure, message, 'Instrument List Reset', ...
+                    'Options', {'OK'}, 'Icon', 'warning');
+            catch
+                warning('ARES:instrumentDatabaseReset', '%s', message);
+            end
+
+            delete(app);
+        end
     end
 
     % Callbacks that handle component events
@@ -906,6 +1159,11 @@ classdef ARES < matlab.apps.App
 
             % Load instrument addresses to text file.
             app.loadInstrumentAddressestoApp();
+
+            % The instrument list was outdated and the app closed itself.
+            if ~isvalid(app)
+                return;
+            end
 
             % Set panel borders for panels.
             app.PATestSettingsPanel.BorderType = 'line';
@@ -1209,56 +1467,7 @@ classdef ARES < matlab.apps.App
                 return;
             end
 
-            filePath = fullfile(path, file);
-
-            try
-                % The app expects the S2P file to be in linear magnitude
-                % format so we read the file and check the file header.
-                fid = fopen(filePath, 'r');
-                isLinMagFormat = false;
-
-                for i = 1:20
-                    if ~feof(fid)
-                        line = fgetl(fid);
-                        cleanLine = regexprep(line, '\s+', '');
-
-                        if contains(upper(cleanLine), '#HZSMAR')
-                            isLinMagFormat = true;
-                            break;
-                        end
-                    else
-                        break
-                    end
-                end
-                fclose(fid);
-
-                % For verification purposes we call sparameters().
-                testFile = sparameters(filePath);
-
-                % If the file is in dB format, then we convert it.
-                if ~isLinMagFormat
-                    % Creates a new filename to let the user know this is 
-                    % the linear magnitude version. 
-                    [~, basename] = fileparts(file);
-                    linearFileName = fullfile(path, [basename '_linear.s2p']);
-
-                    % With rfwrite we modify the format from 'DB' to 'MA'.
-                    rfwrite(testFile, linearFileName, 'FrequencyUnit', 'Hz', 'Format', 'MA');
- 
-                    filePath = linearFileName;
-                    file = [basename '_linear.s2p'];
-                end
-
-                % Store the file path in the app as a property.
-                app.InputSpFile = filePath;
-
-                % Display the selected or converted filename in the app.
-                app.InputSmallSignalFilenameField.Value = file;
-
-                plotCalibration(app);
-            catch ME
-                app.displayError(ME)
-            end
+            app.loadSmallSignalFile('Input', fullfile(path, file));
         end
 
         % Button pushed function: LoadOuputSmallSignalButton
@@ -1278,55 +1487,7 @@ classdef ARES < matlab.apps.App
                 return;
             end
 
-            filePath = fullfile(path, file);
-
-            try
-                % The app expects the S2P file to be in linear magnitude
-                % format so we read the file and check the file header.
-                fid = fopen(filePath, 'r');
-                isLinMagFormat = false;
-
-                for i = 1:20
-                    if ~feof(fid)
-                        line = fgetl(fid);
-                        cleanLine = regexprep(line, '\s+', '');
-
-                        if contains(upper(cleanLine), '#HZSMAR')
-                            isLinMagFormat = true;
-                            break;
-                        end
-                    else
-                        break
-                    end
-                end
-                fclose(fid);
-
-                % For verification purposes we call sparameters().
-                testFile = sparameters(filePath);
-
-                % If the file is in dB format, then we convert it.
-                if ~isLinMagFormat
-                    % Creates a new filename to let the user know this is 
-                    % the linear magnitude version. 
-                    [~, basename] = fileparts(file);
-                    linearFileName = fullfile(path, [basename '_linear.s2p']);
-
-                    % With rfwrite we modify the format from 'DB' to 'MA'.
-                    rfwrite(testFile, linearFileName, 'FrequencyUnit', 'Hz', 'Format', 'MA');
- 
-                    filePath = linearFileName;
-                    file = [basename '_linear.s2p'];
-                end
-
-                % Store the file path in the app as a property.
-                app.OutputSpFile = filePath;
-                % Display the selected filename in the app.
-                app.OutputSmallSignalFilenameField.Value = file;
-
-                plotCalibration(app);
-            catch ME
-                app.displayError(ME)
-            end
+            app.loadSmallSignalFile('Output', fullfile(path, file));
         end
 
         % Button pushed function: LoadLargeSignalDriverResponseButton
@@ -1383,18 +1544,8 @@ classdef ARES < matlab.apps.App
             % follow a specific format, and stores it internally in the app for plotting. If the file is not selected
             % or contains no data, the function exits.
 
-            try
-                % Load the PA data into the app.
-                loadData(app, 'PA');
-
-                % Check if the uploaded file is empty, or if the user
-                % canceled the file selection.
-                if isempty(app.PA_DataTable)
-                    return;
-                end
-            catch ME
-                app.displayError(ME);
-            end
+            % Opens the file dialog, then loads and plots the file.
+            app.loadPADataFile();
         end
 
         % Value changed function: PSUChannelDropDown
@@ -1903,7 +2054,9 @@ classdef ARES < matlab.apps.App
 
                 measLabels = {'S11', 'S21', 'S22'};
 
-                % Apply smoothing to both magnitude and phase traces.
+                % Apply smoothing to the magnitude traces only. Phase traces
+                % are never smoothed: phase wraps at +/-180 deg, and averaging
+                % across a wrap smears the jump into false values.
                 % Magnitude S11: Trace 1
                 % Phase S11: Trace 2
                 % Magnitude S21: Trace 3
@@ -1926,16 +2079,10 @@ classdef ARES < matlab.apps.App
                         writeline(app.VNA, 'CALC1:SMO:STAT OFF');
                     end
         
-                    % Phase smoothing.
+                    % Phase: smoothing always off (see above).
                     traceIndex = traceIndex + 1;
                     writeline(app.VNA, sprintf('CALC1:PAR:MNUM %d', traceIndex));
-
-                    if smoothingOn
-                        writeline(app.VNA, 'CALC1:SMO:STAT ON');
-                        writeline(app.VNA, sprintf('CALC1:SMO:APER %g', app.SmoothingPoints.Value));
-                    else
-                        writeline(app.VNA, 'CALC1:SMO:STAT OFF');
-                    end
+                    writeline(app.VNA, 'CALC1:SMO:STAT OFF');
         
                     traceIndex = traceIndex + 1;
                 end               
@@ -1968,48 +2115,10 @@ classdef ARES < matlab.apps.App
             % the application, such as dropdown menus for selecting specific angles (Theta, Phi) and
             % frequencies for plotting. The function also ensures that the dropdown menus are populated with 
             % unique values. After populating the dropdowns, an automatic replotting of the antenna's radiation
-            % pattern is done.
+            % pattern is done. The angle dropdowns start on the measured position closest to theta = 0 and phi = 0.
 
-            try 
-                % Load the antenna gain file
-                loadData(app, 'Antenna');
-
-                % Check if the uploaded file is empty, or if the user
-                % canceled the file selection.
-                if isempty(app.Antenna_Data)
-                    return;
-                end
-                
-                % Populate dropdown menus, with the angles and frequencies
-                % so user can select a specific values for plotting.
-                app.ThetaDropDown.Items = string(unique(app.Antenna_Data.Thetadeg));
-                app.PhiDropDown.Items = string(unique(app.Antenna_Data.Phideg));
-                app.FrequencyMHzDropDown.Items = string(unique(app.Antenna_Data.FrequencyMHz));
-
-                % Set default values for the angle and frequency.
-                app.ThetaDropDown.Value = app.ThetaDropDown.Items(1);
-                app.PhiDropDown.Value = app.PhiDropDown.Items(1);
-                app.FrequencyMHzDropDown.Value = app.FrequencyMHzDropDown.Items(1);
-
-                % Gain patterns present in the data (gain columns / paths).
-                updateGainTypeDropDown(app);
-
-                % n-port files also feed the Multi-port Measurements tab.
-                updateNPortPlotDropdowns(app);
-                plotNPortAntenna(app);
-
-                % Replot automatically.
-                plotAntenna2DRadiationPattern(app);
-                % Check if the Antenna Toolbox is installed
-                if ~license('test', 'Antenna_Toolbox')
-                    uialert(app.UIFigure, 'Antenna Toolbox is not installed.', 'Missing Toolbox', 'Icon', 'warning');
-                else
-                    plotAntenna3DRadiationPattern(app);
-                end
-               
-            catch ME    
-                app.displayError(ME);
-            end
+            % Opens the file dialog, then loads and plots the file.
+            app.loadAntennaDataFile();
         end
 
         % Value changed function: ThetaDropDown
@@ -2058,29 +2167,9 @@ classdef ARES < matlab.apps.App
             %       - Return Loss (deg)
             % The function attempts to load the reference gain data, and if successful, it displays the loaded file's
             % path in the GUI. Additionally, it plots the reference antenna data.
-            
-            try 
-                % Load the reference gain file.
-                loadData(app, 'AntennaReference');
 
-                % Check if the uploaded file is empty, or if the user
-                % canceled the file selection.
-                if isempty(app.ReferenceGainFile)
-                    return;
-                end
-
-                % If the file presents no errors, the file path is loaded
-                % into the file, and displayed to the user.
-                [~, filename, ext] = fileparts(app.ReferenceGainFilePath);
-                app.ReferenceGainFileField.Value = [filename, ext];
-                plotReferenceAntenna(app);
-
-                % Offer the spacing the reference was measured at, if its
-                % file header records one that differs from the current setup.
-                checkReferenceSpacing(app, app.ReferenceGainFilePath);
-            catch ME
-                app.displayError(ME);
-            end
+            % Opens the file dialog, then loads and plots the file.
+            app.loadReferenceGainDataFile();
         end
 
         % Button pushed function: ClearReferenceButton
@@ -2162,7 +2251,10 @@ classdef ARES < matlab.apps.App
             writetable(app.InstrumentsTable.Data, saveFilePath);
             
             % Refresh the instrument dropdowns.
-            app.loadInstrumentAddressestoApp();       
+            app.loadInstrumentAddressestoApp();
+            if ~isvalid(app)
+                return;
+            end
             uialert(app.UIFigure, 'Instrument addresses saved successfully.', 'Success', 'Icon','success');
         end
 
@@ -2368,27 +2460,14 @@ classdef ARES < matlab.apps.App
         function LoadConfigButtonPushed(app, event)
             [file, path] = uigetfile('*.json', 'Select an antenna measurement config');
             if isequal(file, 0), return; end                 % user cancelled
-            try
-                cfg = AntennaMeasurementConfig.loadFromJSON(fullfile(path, file));
-                cfg.applyToApp(app);                          % populate the UI fields
-                app.ConfigLoadStatusLabel.Text = ['Last Loaded: ', file];
-                cfg.validate(app.UIFigure);                   % alert if the file is invalid
-            catch ME
-                uialert(app.UIFigure, ME.message, 'Config Load Failed');
-            end
+            app.loadConfigFile(fullfile(path, file));
         end
 
         % Button pushed function: SaveConfigurationButton
         function saveConfigButtonPushed(app, event)
             [file, path] = uiputfile('*.json', 'Save config', 'antenna_config.json');
             if isequal(file, 0), return; end
-            try
-                cfg = AntennaMeasurementConfig.fromApp(app);  % snapshot current UI
-                cfg.saveToJSON(fullfile(path, file));
-                app.ConfigSaveStatusLabel.Text = ['Last Saved: ', file];
-            catch ME
-                uialert(app.UIFigure, ME.message, 'Config Save Failed');
-            end
+            app.saveConfigFile(fullfile(path, file));
         end
 
         % Button pushed function: AdvancedSetupButton

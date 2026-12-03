@@ -201,7 +201,7 @@ function runAntennaMeasurement(app)
             resultsTable(dataPts, "Return Loss Reference (dB)") = array2table(SParameters_dB{1}');
             resultsTable(dataPts, "Return Loss Reference (deg)") = array2table(SParameters_Phase{1}');
             resultsTable(dataPts, "Insertion Loss (dB)") = array2table(SParameters_dB{2}');
-            resultsTable(dataPts, "Insertion (deg)") = array2table(SParameters_Phase{2}');
+            resultsTable(dataPts, "Insertion Loss (deg)") = array2table(SParameters_Phase{2}');
             resultsTable(dataPts, "Absolute Gain (dBi)") = array2table(AbsoluteGain_dBi');
         end
 

@@ -7,6 +7,15 @@ function captureAppScreenshots(outDir, varargin)
     %
     %   - captureAppScreenshots()
     %   - captureAppScreenshots('./docs/readthedocs/source/assets/auto', 'Size', [1600 1000])
+    %   - captureAppScreenshots([], 'LoadExamples', false)     % empty plots, as the app starts
+    %
+    % Before capturing, the example settings and data in data/ are loaded so the results tabs show filled plots:
+    %
+    %   - data/Settings/example_antenna_config.json        antenna measurement settings
+    %   - data/PA/ZVE-3W-83+.csv                          PA results (CW and DC tabs)
+    %   - data/PA/InputCableLinMag.s2p, OutputCableLinMag.s2p   PA calibration, "Small Signal" mode (CAL tab)
+    %   - data/Antenna/3164-10 ... Horizontal Polarization.csv  reference antenna
+    %   - data/Antenna/XW-24O-H10 Helical.csv             antenna results (2D radiation pattern tabs)
     %
     % Each capture is the whole app window, because exportapp works on figures and not on individual panels. Tabs
     % that live inside the PA or Antenna pages therefore appear alongside whatever panel is next to them.
@@ -19,9 +28,9 @@ function captureAppScreenshots(outDir, varargin)
     % this keeps working when the UI gains or loses a tab.
     %
     % TODO:
-    %   - The results tabs (CW, MOD, DC, CAL, radiation patterns, reference antenna) only show empty axes here
-    %     because nothing is loaded. Drive the app's load path with the files in data/ first so the plot images
-    %     can be refreshed the same way.
+    %   - The MOD, 3D radiation pattern and multi-port tabs still show empty plots: data/ has no modulated PA
+    %     file, no antenna file with more than one phi cut, and no n-port antenna file. Add one of each to data/
+    %     and load it in loadExamples_ below.
     %
     % INPUT:
     %   outDir    - (Optional) Folder to write the PNGs into. Defaults to a staging folder under the docs assets
@@ -29,6 +38,7 @@ function captureAppScreenshots(outDir, varargin)
     %   Size      - (Optional) [width height] in pixels for the app window, pinned before capture so images stay
     %               consistent between runs. Defaults to [1280 800].
     %   SettleSec - (Optional) Seconds to wait after selecting a tab before capturing. Defaults to 0.75.
+    %   LoadExamples - (Optional) Load the example settings and data first. Defaults to true.
     %
     % OUTPUT:
     %   None   (PNG files are written to outDir).
@@ -41,9 +51,11 @@ function captureAppScreenshots(outDir, varargin)
     ip = inputParser;
     ip.addParameter('Size',      [1280 800], @(v) isnumeric(v) && numel(v) == 2);
     ip.addParameter('SettleSec', 0.75,       @(v) isnumeric(v) && isscalar(v));
+    ip.addParameter('LoadExamples', true,    @(v) islogical(v) || isnumeric(v));
     ip.parse(varargin{:});
     figSize   = ip.Results.Size;
     settleSec = ip.Results.SettleSec;
+    loadExamples = logical(ip.Results.LoadExamples);
 
     if isempty(which('exportapp'))
         error('captureAppScreenshots:NoExportApp', ...
@@ -90,6 +102,12 @@ function captureAppScreenshots(outDir, varargin)
     app.UIFigure.Position(3:4) = figSize;
     drawnow;
 
+    if loadExamples
+        loadExamples_(app);
+        drawnow;
+        pause(settleSec);
+    end
+
     captured = 0;
     for k = 1:size(views, 1)
         name     = views{k, 1};
@@ -119,6 +137,46 @@ function captureAppScreenshots(outDir, varargin)
     end
 
     fprintf('Captured %d of %d views to: %s\n', captured, size(views, 1), outDir);
+end
+
+function loadExamples_(app)
+    % Load the example settings and data from data/ so the results tabs have
+    % filled plots. Uses the same app methods the load buttons call, so this
+    % also exercises the real load path. A missing file is skipped with a
+    % warning rather than failing the whole run.
+    repoRoot = fileparts(fileparts(fileparts(fileparts(mfilename('fullpath')))));
+    dataDir  = fullfile(repoRoot, 'data');
+
+    config = fullfile(dataDir, 'Settings', 'example_antenna_config.json');
+    if haveFile_(config), app.loadConfigFile(config); end
+
+    pa = fullfile(dataDir, 'PA', 'ZVE-3W-83+.csv');
+    if haveFile_(pa), app.loadPADataFile(pa); end
+
+    % The calibration files are used in "Small Signal" mode.
+    calIn  = fullfile(dataDir, 'PA', 'InputCableLinMag.s2p');
+    calOut = fullfile(dataDir, 'PA', 'OutputCableLinMag.s2p');
+    if haveFile_(calIn) && haveFile_(calOut)
+        app.CalibrationModeDropDown.Value = 'Small Signal';
+        app.PAChangeCalibrationMode([]);
+        app.loadSmallSignalFile('Input', calIn);
+        app.loadSmallSignalFile('Output', calOut);
+    end
+
+    reference = fullfile(dataDir, 'Antenna', '3164-10 Open Boundary Quad-Ridged Horn Horizontal Polarization.csv');
+    if haveFile_(reference), app.loadReferenceGainDataFile(reference); end
+
+    antenna = fullfile(dataDir, 'Antenna', 'XW-24O-H10 Helical.csv');
+    if haveFile_(antenna), app.loadAntennaDataFile(antenna); end
+
+    fprintf('Loaded example settings and data from: %s\n', dataDir);
+end
+
+function ok = haveFile_(file)
+    ok = isfile(file);
+    if ~ok
+        warning('captureAppScreenshots:NoExampleFile', 'Example file not found, skipping: %s', file);
+    end
 end
 
 function ok = selectTab(app, groupName, tabName)
